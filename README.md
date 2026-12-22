@@ -18,6 +18,14 @@ The whole app is `public/index.html` — no build step, no framework.
 `server.js` is a thin Express wrapper that just serves that file, so
 Zeabur's Node buildpack has a clean, unambiguous entrypoint.
 
+## Screenshots
+
+All names, numbers and amounts shown are demo data.
+
+![InvoiceForge in Upteach mode: lesson details in the sidebar and a print-ready invoice with four parsed lessons](docs/screenshots/upteach-invoice.png)
+
+![InvoiceForge in Accurova mode: a quotation with three line items and an estimated total](docs/screenshots/accurova-quotation.png)
+
 ## Stack
 
 - Static HTML/CSS/JS (`public/index.html`)
