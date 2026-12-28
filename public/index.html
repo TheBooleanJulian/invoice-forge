@@ -368,6 +368,12 @@ const store = {
     delete cache[k];
   }
 };
+// Server-side check (invoice_forge.is_owner). The UI check above is only a courtesy; RLS enforces it.
+async function isOwner(){
+  const { data, error } = await sb.schema('invoice_forge').rpc('is_owner');
+  if (error) throw error;
+  return data === true;
+}
 async function fetchAllRows(){
   const { data, error } = await sb.schema('invoice_forge').from('app_settings').select('key,value');
   if (error) throw error;
@@ -1140,7 +1146,15 @@ async function loadWorkspace(reset){
   cache=null;
   if (reset){ resetFields(); if (!currentUserId) seedDemo(); }
   if (currentUserId){
-    try{ cache = await fetchAllRows(); }
+    try{
+      if (!(await isOwner())){
+        // Signed in with Google, but not the owner account. The database would block the rows anyway.
+        toast('This Google account is not allowed to use InvoiceForge');
+        await sb.auth.signOut();
+        return;
+      }
+      cache = await fetchAllRows();
+    }
     catch(e){ console.error(e); toast('Could not load your saved data — reload to try again'); }
   }
   await applyVenture(reset ? 'tutor' : state.venture);

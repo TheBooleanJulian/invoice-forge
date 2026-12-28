@@ -9,7 +9,7 @@ Single-page invoice generator covering both businesses:
 
 Both share a Quotation / Invoice / Receipt toggle, PayNow QR + payment reference, and print-to-PDF output. Switch businesses with the toggle at the top of the sidebar; branding, field labels, settings, invoice numbering, and the item-entry UI all adapt automatically.
 
-Signed-out visitors see a **demo company** (memory only, nothing saved). Signing in with Google gives each account its own saved details, PayNow QR and invoice numbers, isolated from every other account.
+Signed-out visitors see a **demo company** (memory only, nothing saved). Signing in with Google is currently limited to the owner account. The database enforces that, and rows are isolated per user, so opening it to more accounts later is a policy change.
 
 The whole app is `public/index.html`: no build step, no framework. `server.js` is a thin Express wrapper that serves that file and `/healthz`.
 
@@ -26,8 +26,9 @@ All names, numbers and amounts shown are demo data.
 ## Accounts and data
 
 - **Sign in with Google** (Supabase Auth). No passwords are stored by this app.
-- Saved per account in `invoice_forge.app_settings` (one row per setting, keyed by user): business name, PayNow mobile, default rate, PayNow QR image, QR caption, and invoice sequence numbers for each business and document type.
-- Row-level security is on. A signed-in user can read and write only their own rows. The `anon` role has no grants on the table.
+- **Owner only, for now.** `invoice_forge.owner` holds one user ID. Any other Google account is signed out with a message. The row is kept out of git.
+- Saved in `invoice_forge.app_settings` (one row per setting, keyed by user): business name, PayNow mobile, default rate, PayNow QR image, QR caption, and invoice sequence numbers for each business and document type.
+- Row-level security is on. A row is readable and writable only by the owner, and only as their own `user_id`. The `anon` role has no grants.
 - Lessons and line items are not saved; they live on the page only, as before.
 - Signed-out visitors (and deployments without sign-in configured) use the demo company. Nothing is written anywhere.
 - After signing in, **Import settings saved in this browser** appears if the pre-login version left settings in this browser's `localStorage`. It is opt-in. If the account already has a value for a setting, the account's value is kept.
@@ -53,8 +54,16 @@ The shared Supabase project is the `thebooleanjulian` project; schema migrations
 2. Project Settings > Data API > **Exposed schemas**: add `invoice_forge`. This is a dashboard setting, not SQL.
 3. Authentication > Providers > **Google**: enable it, with a Google OAuth client ID and secret. The authorised redirect URI in Google Cloud is `https://<project-ref>.supabase.co/auth/v1/callback`.
 4. Authentication > URL configuration: set the Site URL and add the app's URL (and `http://localhost:8080` for local runs) to the redirect allow-list.
-5. Authentication > Sign In / Providers: decide whether sign-ups stay open (the SaaS default) or are restricted. See the open decisions in the pull request.
+5. Authentication > Sign In / Providers: turn off new sign-ups, as the `thebooleanjulian-db` convention requires for shared projects. Your first Google sign-in must then be created by inviting your own email under Authentication > Users first.
 6. Set the project URL and **anon** key in `public/config.js` for the deployed copy. Never put the `service_role` key in this repo or in the browser.
+7. Make yourself the owner, once. Sign in with Google (you will be signed out with the "not allowed" message, which is expected). Then, in the Supabase SQL editor, run this with your own email in place of the placeholder. Do not commit the statement:
+
+   ```sql
+   insert into invoice_forge.owner (user_id)
+   select id from auth.users where email = 'you@example.com';
+   ```
+
+   Sign in again. The app now loads your workspace.
 
 ## Local dev
 
@@ -66,12 +75,12 @@ Serves on `http://localhost:8080` (or `$PORT` if set). With `public/config.js` b
 
 ## Testing access (before any release)
 
-Use two Google accounts, A and B:
+Use the owner account (A) and a second Google account (B), which is not the owner:
 
 1. Sign in as A, save a PayNow mobile and a rate, then sign out.
-2. Sign in as B. Confirm A's values do not appear.
-3. Using B's session, try to read or change A's rows through the Data API (filter by A's `user_id` or key). Expect zero rows or a permission error.
-4. Confirm the anon key alone returns nothing from `app_settings`.
+2. Sign in as B. Expect the "not allowed" message and the demo to return. Nothing of A's appears.
+3. Using B's session, try to read or change A's rows through the Data API. Expect zero rows or a permission error.
+4. Confirm the anon key alone returns nothing from `app_settings`, and that `owner` is not readable through the API at all.
 
 ## Deploy
 
