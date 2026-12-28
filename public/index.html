@@ -154,6 +154,13 @@ input[type=file]{display:none}
 .sheet .foot .mark{font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:#9aa6af}
 .sheet .notes{margin-top:16px;font-size:12px;color:var(--ink-dim);white-space:pre-wrap}
 
+/* ── auth bar, demo banner, footer ── */
+.topbar .auth{display:flex;align-items:center;gap:10px;align-self:center}
+.topbar .auth .who{font-family:var(--mono);font-size:11px;color:var(--txt-dim);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.demo-banner{padding:9px 28px;font-family:var(--mono);font-size:11.5px;line-height:1.5;color:var(--gold);
+  background:rgba(245,200,66,.07);border-bottom:1px solid rgba(245,200,66,.3)}
+.app-footer{margin-top:28px;font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;color:#46525c;text-align:center}
+
 /* ── toast ── */
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(12px);background:var(--panel);
   border:1px solid var(--accent);color:var(--accent);font-family:var(--mono);font-size:12px;padding:10px 18px;border-radius:8px;
@@ -189,7 +196,13 @@ input[type=file]{display:none}
   <h1>InvoiceForge</h1>
   <span class="spacer"></span>
   <span class="hint" id="topbarHint">paste · parse · PayNow</span>
+  <span class="auth">
+    <span class="who" id="userEmail" style="display:none"></span>
+    <button class="tiny" id="authBtn" type="button">Sign in with Google</button>
+    <button class="tiny ghost" id="signOutBtn" type="button" style="display:none">Sign out</button>
+  </span>
 </div>
+<div class="demo-banner" id="demoBanner"><span id="demoBannerText"></span></div>
 
 <div class="layout">
 <aside>
@@ -210,7 +223,7 @@ input[type=file]{display:none}
     <div class="sec-head"><span class="tag">01</span><h2 id="sec01Title">My details</h2><span class="spacer" style="flex:1"></span><span class="saved-flash" id="savedFlash">saved ✓</span></div>
     <div class="sec-body">
       <div class="grid2">
-        <div class="field"><label for="tutorName" id="tutorNameLabel">Name on invoice</label><input type="text" id="tutorName" placeholder="Julian Cheung"></div>
+        <div class="field"><label for="tutorName" id="tutorNameLabel">Name on invoice</label><input type="text" id="tutorName" placeholder="Your name or business"></div>
         <div class="field"><label for="payNumber">PayNow mobile</label><input type="text" id="payNumber" class="mono-in" placeholder="+65 9XXX XXXX"></div>
       </div>
       <div class="field"><label for="defaultRate" id="defaultRateLabel">Default rate (S$/hr)</label><input type="number" id="defaultRate" class="mono-in" min="0" step="5" placeholder="70" style="width:130px"></div>
@@ -232,6 +245,9 @@ input[type=file]{display:none}
           <input type="text" id="qrMessage" placeholder="e.g. Scan to pay instantly!" maxlength="80">
         </div>
       </div>
+      <div class="btn-row" id="importRow" style="display:none">
+        <button class="tiny" id="importBtn" type="button">Import settings saved in this browser</button>
+      </div>
     </div>
   </section>
 
@@ -244,17 +260,17 @@ input[type=file]{display:none}
         <div class="field"><label for="invDate" id="invDateLabel">Invoice date</label><input type="date" id="invDate" class="mono-in"></div>
       </div>
       <div class="grid2">
-        <div class="field"><label for="billTo" id="billToLabel">Bill to (parent / client)</label><input type="text" id="billTo" placeholder="Mrs Tan"></div>
+        <div class="field"><label for="billTo" id="billToLabel">Bill to (parent / client)</label><input type="text" id="billTo" placeholder="Parent or client name"></div>
         <div class="field"><label for="dueDate" id="dueDateLabel">Due date (optional)</label><input type="date" id="dueDate" class="mono-in"></div>
       </div>
       <div class="grid2">
-        <div class="field"><label for="student" id="studentLabel">Student (optional)</label><input type="text" id="student" placeholder="Kayden"></div>
+        <div class="field"><label for="student" id="studentLabel">Student (optional)</label><input type="text" id="student" placeholder="Student name"></div>
         <div class="field"><label for="subject" id="subjectLabel">Subject / level</label><input type="text" id="subject" placeholder="Sec 3 A-Math"></div>
       </div>
       <div class="field"><label for="invNote" id="invNoteLabel">Note on invoice (optional)</label><input type="text" id="invNote" placeholder="e.g. July lessons · materials included"></div>
       <div class="field" id="payRefField">
         <label for="payRef">PayNow reference <span style="text-transform:none;opacity:.7">(auto-fills, editable)</span></label>
-        <input type="text" id="payRef" class="mono-in" placeholder="e.g. Kayden2607">
+        <input type="text" id="payRef" class="mono-in" placeholder="e.g. Student2607">
       </div>
     </div>
   </section>
@@ -309,6 +325,8 @@ input[type=file]{display:none}
     </div>
   </section>
 
+  <div class="app-footer">Built by TheBooleanJulian</div>
+
 </aside>
 
 <main class="stage">
@@ -318,29 +336,50 @@ input[type=file]{display:none}
 
 <div id="toast"></div>
 
+<script src="config.js"></script>
 <script>
-/* ═════════ storage: window.storage (Claude artifact) → localStorage (deployed) → memory ═════════ */
+/* ═════════ storage ═════════
+   Signed in  → invoice_forge.app_settings (Supabase; row-level security limits each user to their own rows).
+   Demo / signed out → memory only. Nothing is written anywhere, and a reload resets the demo. */
 const _mem = {};
+let sb = null;               // Supabase client; null when this deployment has no sign-in configured
+let authConfigured = false;
+let currentUserId = null;    // null = demo mode
+let sessionEmail = '';
+let cache = null;            // signed in: all of this user's rows, fetched once per workspace load
 const store = {
   async get(k){
-    if (typeof window.storage !== 'undefined' && window.storage?.get){
-      try{ const r = await window.storage.get(k); return r ? r.value : null; }catch(e){ return null; }
-    }
-    try{ return localStorage.getItem(k); }catch(e){ return _mem[k] ?? null; }
+    if (!currentUserId) return _mem[k] ?? null;
+    return cache ? (cache[k] ?? null) : null;
   },
   async set(k,v){
-    if (typeof window.storage !== 'undefined' && window.storage?.set){
-      try{ await window.storage.set(k,v); return; }catch(e){}
-    }
-    try{ localStorage.setItem(k,v); }catch(e){ _mem[k]=v; }
+    if (!currentUserId){ _mem[k]=v; return; }
+    if (!cache){ toast('Your saved data did not load, so nothing was saved. Reload to retry.'); throw new Error('not loaded'); }
+    const { error } = await sb.schema('invoice_forge').from('app_settings')
+      .upsert({ user_id: currentUserId, key: k, value: v, updated_at: new Date().toISOString() }, { onConflict: 'user_id,key' });
+    if (error){ toast('Save failed — check your connection and try again'); throw error; }
+    cache[k]=v;
   },
   async del(k){
-    if (typeof window.storage !== 'undefined' && window.storage?.delete){
-      try{ await window.storage.delete(k); return; }catch(e){}
-    }
-    try{ localStorage.removeItem(k); }catch(e){ delete _mem[k]; }
+    if (!currentUserId){ delete _mem[k]; return; }
+    if (!cache){ toast('Your saved data did not load, so nothing was removed. Reload to retry.'); throw new Error('not loaded'); }
+    const { error } = await sb.schema('invoice_forge').from('app_settings').delete().eq('key', k);
+    if (error){ toast('Remove failed — check your connection'); throw error; }
+    delete cache[k];
   }
 };
+// Server-side check (invoice_forge.is_owner). The UI check above is only a courtesy; RLS enforces it.
+async function isOwner(){
+  const { data, error } = await sb.schema('invoice_forge').rpc('is_owner');
+  if (error) throw error;
+  return data === true;
+}
+async function fetchAllRows(){
+  const { data, error } = await sb.schema('invoice_forge').from('app_settings').select('key,value');
+  if (error) throw error;
+  const m = {}; data.forEach(r => { m[r.key] = r.value; });
+  return m;
+}
 
 /* ═════════ lesson parser (date + time range from freeform calendar paste) ═════════ */
 const MONTHS = {jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
@@ -533,9 +572,9 @@ const VENTURES = {
   tutor:{
     label:'Upteach', brandTop:'UP', brandRest:'TEACH', hint:'paste · parse · PayNow',
     tagline:'Private Tuition · Singapore', sec01:'My details', sec03:'Lessons',
-    nameLabel:'Name on invoice', namePlaceholder:'Julian Cheung',
+    nameLabel:'Name on invoice', namePlaceholder:'Your name or business',
     rateLabel:'Default rate (S$/hr)', ratePlaceholder:'70',
-    studentLabel:'Student (optional)', studentPlaceholder:'Kayden',
+    studentLabel:'Student (optional)', studentPlaceholder:'Student name',
     subjectLabel:'Subject / level', subjectPlaceholder:'Sec 3 A-Math',
     studentSheetLabel:'Student',
     docPrefixes:{quotation:'UT-Q-', invoice:'UT-', receipt:'UT-R-'},
@@ -549,9 +588,9 @@ const VENTURES = {
   accurova:{
     label:'Accurova', brandTop:'ACCU', brandRest:'ROVA', hint:'shoots · packages · PayNow',
     tagline:'Premium Photography & Digital Media · Singapore', sec01:'My details', sec03:'Line items',
-    nameLabel:'Business name on invoice', namePlaceholder:'Accurova',
+    nameLabel:'Business name on invoice', namePlaceholder:'Your business name',
     rateLabel:'Default item price (S$)', ratePlaceholder:'800',
-    studentLabel:'Event / shoot (optional)', studentPlaceholder:'Tan-Lim Wedding',
+    studentLabel:'Event / shoot (optional)', studentPlaceholder:'Event name',
     subjectLabel:'Package (optional)', subjectPlaceholder:'Full Day Coverage + Album',
     studentSheetLabel:'Event / Shoot',
     docPrefixes:{quotation:'AC-Q-', invoice:'AC-', receipt:'AC-R-'},
@@ -584,8 +623,10 @@ function saveSettings(){
   clearTimeout(saveTimer);
   saveTimer=setTimeout(async ()=>{
     state.settings={ tutorName:$('tutorName').value, payNumber:$('payNumber').value, defaultRate:parseFloat($('defaultRate').value)||0, qrMessage:$('qrMessage').value };
-    await store.set(VENTURES[state.venture].settingsKey, JSON.stringify(state.settings));
-    flashSaved();
+    try{
+      await store.set(VENTURES[state.venture].settingsKey, JSON.stringify(state.settings));
+      if (currentUserId) flashSaved();
+    }catch(e){ /* store.set already told the user */ }
   },400);
 }
 async function loadSettings(venture){
@@ -748,7 +789,7 @@ function renderSheet(){
   const due=$('dueDate').value?fmtDateISO($('dueDate').value):(state.docType==='invoice'?'Upon receipt':'—');
   const billTo=$('billTo').value.trim(), student=$('student').value.trim(), subject=$('subject').value.trim();
   const note=$('invNote').value.trim();
-  const name=$('tutorName').value.trim()||vcfg.namePlaceholder;
+  const name=$('tutorName').value.trim()||'—';
   const phone=$('payNumber').value.trim();
   const payRef=$('payRef').value.trim()||invNo;
   const qrMessage=$('qrMessage').value.trim();
@@ -863,7 +904,7 @@ function waText(){
   const total = isAc ? state.acItems.reduce((a,it)=>a+(it.qty||0)*(it.price||0),0) : totalH*rate;
   const invNo=$('invNo').value.trim();
   const payRef=$('payRef').value.trim()||invNo;
-  const name=$('tutorName').value.trim()||vcfg.namePlaceholder;
+  const name=$('tutorName').value.trim()||'—';
   const phone=$('payNumber').value.trim();
   const student=$('student').value.trim(), subject=$('subject').value.trim();
   const due=$('dueDate').value?fmtDateISO($('dueDate').value):null;
@@ -953,12 +994,21 @@ $('qrFile').addEventListener('change', e=>{
   const f=e.target.files[0]; if(!f) return;
   if(f.size>4*1024*1024){ toast('Image too large — keep under 4 MB'); return; }
   const r=new FileReader();
-  r.onload=async ()=>{ state.qr=r.result; await store.set(VENTURES[state.venture].qrKey, state.qr); showQrThumb(); renderSheet(); toast('QR saved'); };
+  r.onload=async ()=>{
+    try{
+      await store.set(VENTURES[state.venture].qrKey, r.result);
+      state.qr=r.result; showQrThumb(); renderSheet();
+      toast(currentUserId ? 'QR saved' : 'QR added to the demo (not saved)');
+    }catch(err){ /* store.set already told the user */ }
+  };
   r.readAsDataURL(f);
   e.target.value='';
 });
 $('qrRemoveBtn').addEventListener('click', async ()=>{
-  state.qr=null; await store.del(VENTURES[state.venture].qrKey); showQrThumb(); renderSheet(); toast('QR removed');
+  try{
+    await store.del(VENTURES[state.venture].qrKey);
+    state.qr=null; showQrThumb(); renderSheet(); toast('QR removed');
+  }catch(err){ /* store.del already told the user */ }
 });
 
 /* ═════════ venture toggle ═════════ */
@@ -1009,16 +1059,156 @@ document.querySelectorAll('.doctype-toggle button').forEach(b=>{
   b.addEventListener('click', ()=>applyDocType(b.dataset.type));
 });
 
-$('printBtn').addEventListener('click', async ()=>{ await bumpInvNoIfAuto(); window.print(); });
+$('printBtn').addEventListener('click', async ()=>{
+  try{ await bumpInvNoIfAuto(); }catch(e){ /* store.set already told the user; still print */ }
+  window.print();
+});
 $('waBtn').addEventListener('click', async ()=>{
   toast(await copyText(waText()) ? 'WhatsApp summary copied' : 'Copy failed — select manually');
+});
+
+/* ═════════ auth (Google via Supabase) ═════════ */
+const SDK_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.min.js';
+const SDK_SRI = 'sha384-xPlYsSCG/gQjLwknZeAPdZpraBh7KIZ+GVbdBo3yzz8sCINvO7Kj215CUGYANena';
+const LEGACY_KEY = /^(tj|ac)-(settings|qr)$|^seq-(tutor|accurova)-/;   // keys the pre-login version wrote to localStorage
+
+function loadSdk(){
+  return new Promise((resolve,reject)=>{
+    const s=document.createElement('script');
+    s.src=SDK_URL; s.integrity=SDK_SRI; s.crossOrigin='anonymous';
+    s.onload=resolve; s.onerror=()=>reject(new Error('Supabase SDK failed to load'));
+    document.head.appendChild(s);
+  });
+}
+async function setupAuth(){
+  const cfg = window.INVOICEFORGE_CONFIG || {};
+  if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) return;
+  try{ await loadSdk(); }catch(e){ console.error(e); return; }
+  sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey,
+    { auth:{ persistSession:true, autoRefreshToken:true, detectSessionInUrl:true } });
+  authConfigured = true;
+}
+// Returns true when the signed-in user changed, so the workspace must reload.
+function applySession(session){
+  const uid = session?.user?.id ?? null;
+  const changed = uid !== currentUserId;
+  currentUserId = uid;
+  sessionEmail = session?.user?.email ?? '';
+  return changed;
+}
+function legacyKeys(){
+  const keys=[];
+  for (let i=0; i<localStorage.length; i++){ const k=localStorage.key(i); if (LEGACY_KEY.test(k)) keys.push(k); }
+  return keys;
+}
+// Move this browser's pre-login settings into the account. The account's own value wins on conflict.
+async function importLegacyNow(){
+  let moved=0, kept=0;
+  for (const k of legacyKeys()){
+    const v=localStorage.getItem(k);
+    if (v==null) continue;
+    if (cache[k]!=null){ kept++; }
+    else { await store.set(k, v); moved++; }
+    localStorage.removeItem(k);
+  }
+  return {moved, kept};
+}
+
+/* ═════════ demo company (signed-out visitors) ═════════ */
+function seedDemo(){
+  for (const k of Object.keys(_mem)) delete _mem[k];
+  const today = new Date();
+  const pad = n => String(n).padStart(2,'0');
+  const day = off => { const d=new Date(today.getFullYear(), today.getMonth(), today.getDate()+off);
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+  _mem['tj-settings'] = JSON.stringify({ tutorName:'Demo Company Pte Ltd', payNumber:'+65 8000 0000', defaultRate:70, qrMessage:'' });
+  _mem['ac-settings'] = JSON.stringify({ tutorName:'Demo Company Pte Ltd', payNumber:'+65 8000 0000', defaultRate:800, qrMessage:'' });
+  state.lessons = [
+    { iso: day(1), timeText:'4:00pm – 6:00pm',  hours:2 },
+    { iso: day(3), timeText:'10:00am – 11:30am', hours:1.5 },
+    { iso: day(8), timeText:'7:00pm – 9:00pm',  hours:2 }
+  ];
+  state.acItems = [
+    { desc:'Half-day event coverage',      qty:1, price:800 },
+    { desc:'Edited photo set (40 images)', qty:1, price:350 },
+    { desc:'Printed album (20 pages)',     qty:1, price:280 }
+  ];
+}
+
+/* ═════════ workspace + auth UI ═════════ */
+function resetFields(){
+  ['invNo','billTo','student','subject','invNote','dueDate','payRef','pasteBox'].forEach(id=>{ $(id).value=''; });
+  state.invNoAuto=''; state.payRefAuto=''; state.lessons=[]; state.acItems=[];
+  $('skippedBox').style.display='none';
+}
+// reset = the signed-in user changed (or first load): clear the screen and start from demo or the account.
+async function loadWorkspace(reset){
+  cache=null;
+  if (reset){ resetFields(); if (!currentUserId) seedDemo(); }
+  if (currentUserId){
+    try{
+      if (!(await isOwner())){
+        // Signed in with Google, but not the owner account. The database would block the rows anyway.
+        toast('This Google account is not allowed to use InvoiceForge');
+        await sb.auth.signOut();
+        return;
+      }
+      cache = await fetchAllRows();
+    }
+    catch(e){ console.error(e); toast('Could not load your saved data — reload to try again'); }
+  }
+  await applyVenture(reset ? 'tutor' : state.venture);
+  await applyDocType(reset ? 'invoice' : state.docType);
+  if (reset && !currentUserId){
+    $('billTo').value='Demo Client'; $('student').value='Sample Student'; $('subject').value='Sample package';
+    refreshPayRefDefault();
+  }
+  updateAuthUi();
+}
+function updateAuthUi(){
+  const on = !!currentUserId;
+  $('authBtn').style.display = on ? 'none' : '';
+  $('authBtn').disabled = !sb;
+  $('authBtn').title = sb ? '' : 'Sign-in is not set up on this deployment';
+  $('userEmail').textContent = sessionEmail;
+  $('userEmail').style.display = on ? '' : 'none';
+  $('signOutBtn').style.display = on ? '' : 'none';
+  $('demoBanner').style.display = on ? 'none' : '';
+  $('demoBannerText').textContent = authConfigured
+    ? 'DEMO COMPANY · Nothing you change here is saved. Sign in with Google to keep your own details, PayNow QR and invoice numbers.'
+    : 'DEMO COMPANY · Sign-in is not set up on this deployment yet. Nothing you change here is saved.';
+  $('importRow').style.display = (on && legacyKeys().length) ? '' : 'none';
+}
+$('authBtn').addEventListener('click', async ()=>{
+  if (!sb) return;
+  const { error } = await sb.auth.signInWithOAuth({ provider:'google', options:{ redirectTo: location.origin + location.pathname } });
+  if (error) toast('Sign-in failed: ' + error.message);
+});
+$('signOutBtn').addEventListener('click', async ()=>{
+  if (!sb) return;
+  const { error } = await sb.auth.signOut();
+  if (error) toast('Sign-out failed: ' + error.message);
+});
+$('importBtn').addEventListener('click', async ()=>{
+  try{
+    const {moved, kept} = await importLegacyNow();
+    toast(`Imported ${moved} saved item${moved===1?'':'s'}${kept?` · ${kept} already in your account`:''}`);
+    await loadWorkspace(false);
+  }catch(e){ toast('Import stopped — your browser copy is kept'); }
 });
 
 /* ═════════ init ═════════ */
 (async function init(){
   $('invDate').value=new Date().toISOString().slice(0,10);
-  await applyVenture('tutor');
-  await applyDocType('invoice');
+  await setupAuth();
+  if (sb){
+    const { data } = await sb.auth.getSession();
+    applySession(data.session);
+    sb.auth.onAuthStateChange(async (_event, session) => {
+      if (applySession(session)) await loadWorkspace(true);
+    });
+  }
+  await loadWorkspace(true);
 })();
 </script>
 </body>
